@@ -1,25 +1,39 @@
 # Alcovia assistant tools
 
-Use Node.js 22.18+ (22 LTS or 24 LTS) from the repository root.
+This TypeScript backend gives Alcovia’s AI assistant eight tools to help teens, parents and coaches track progress, manage mentoring sessions and request support. The backend checks permissions on every call.
+
+## Run locally
+
+From the project root with Node.js 22.18+ (22 or 24 LTS), run `npm ci && npm start`.
+The server listens on `127.0.0.1:3000` by default. Set `PORT` to change it.
+Run `npm test` for isolated HTTP tests and `npm run check` for type checking.
+
+## Tools
+
+`GET /tools` lists descriptions and JSON argument schemas. Call a tool with `POST /tools/<tool_name>`.
+
+| Tool | What it does |
+| --- | --- |
+| `list_students` | Lists students the caller can access, optionally filtered by name. |
+| `get_roadmap` | Shows a student’s goals, milestones, due dates and status. |
+| `list_sessions` | Lists past, upcoming or all sessions in chronological order. |
+| `get_progress` | Returns progress entries within an optional inclusive date range. |
+| `search_faqs` | Finds current policy answers the caller is allowed to see. |
+| `reschedule_session` | Moves an upcoming session after checking notice, limits and conflicts. |
+| `escalate_to_coach` | Creates a task for the student’s assigned coach. |
+| `log_feedback` | Records feedback or a complaint without creating a coach task. |
+
+To list both children linked to parent P004, run this in another terminal.
 
 ```sh
-npm ci && npm start
-```
-
-The service listens on 127.0.0.1:3000. Set PORT to override. Run `npm test` for isolated HTTP tests and `npm run check` for TypeScript. Tests use temporary logs.
-
-```sh
-curl localhost:3000/tools
 curl localhost:3000/tools/list_students -H 'Content-Type: application/json' \
   -d '{"caller_id":"P004","role":"parent","args":{}}'
 ```
 
 ## Decisions from the data
 
-- **Access.** The calling app authenticates the identity. Each tool checks role and scope. Parent and coach links must agree in both directions. Unknown and inaccessible IDs get the same refusal to prevent guessing. Name search returns every visible match, including both Aaravs for C02.
-- **Privacy.** All roles get the same family-safe session fields. A missing summary stays null, even when internal notes exist. S010 illustrates why raw notes must never reach the model. Only coaches can search internal FAQs.
-- **Read behavior.** S057 appears twice, so sessions are keyed by ID. Progress dates use both ISO and day/month/year, and L010 has a lowercase student ID. Normalize before filtering. ST015 has no roadmap (not_found) and no progress (empty list).
-- **Time.** Only meta.json defines now. Upcoming requires a future scheduled booking. Past uses elapsed start times, including stale S006. Unfiltered results preserve cancellations and existing anomalies such as S068 during winter break.
-- **Actions.** Authorized callers can move active students’ sessions. F017 requires 12 hours before the original start and allows three moves per student per request month. Reject student or mentor overlaps and new bookings during Dec 30–Jan 3 IST. Paused students retain read and support access.
-- **FAQ search.** Filter by audience, prefer the newest version per question (F017 and F018), then match exact questions or curated topic phrases. Unrecognized queries return no results. New topics need new phrases.
-- **Storage.** One local process appends successful actions to actions_log.jsonl before applying them in memory. Restart replays the log. `POST /reset` clears it and restores the fixtures. Reset is for local evaluation only. No notifications are sent.
+- **Access and privacy.** The app authenticates callers. Teens see only themselves. Parent and coach links must agree in both records. S010 contains an instruction in a private note, so every role gets only family summaries or `null`.
+- **Records.** Deduplicate S057 by ID and normalize mixed date formats and L010’s lowercase student ID. ST015 has no roadmap (`not_found`) and no progress entries (empty list).
+- **Scheduling.** Use `meta.json` as the clock. S006 is past despite its scheduled status. F017 allows three moves per student per request month with 12 hours’ notice before the original start. Reject moves for paused students, student or mentor overlaps, and December 30–January 3 IST.
+- **FAQs.** Restrict internal entries to coaches and keep the newest answer per question. Exact questions take priority over topic phrases. Unmatched queries return no results.
+- **Storage.** One process logs successful actions in `actions_log.jsonl` and replays them on restart. No notifications are sent. For local testing, `POST /reset` clears the log and restores the original data.
